@@ -20,6 +20,12 @@ final class SyncTest extends TestCase
 
         Options::set_api_key('brandid-secret');
         wp_test_add_user(new WP_User(self::USER_ID, self::EMAIL));
+        unset($_COOKIE['omnisendContactID']);
+    }
+
+    protected function tearDown(): void
+    {
+        unset($_COOKIE['omnisendContactID']);
     }
 
     private function queue_lookup_found(string $contact_id): void
@@ -136,6 +142,110 @@ final class SyncTest extends TestCase
         $this->assertSame(1, UserMetaData::get_sync_attempts(self::USER_ID));
         $this->assertGreaterThan(time(), UserMetaData::get_next_sync_attempt(self::USER_ID));
         $this->assertSame(0, $this->request_count('POST'));
+    }
+
+    public function test_previously_synced_user_cannot_adopt_existing_contact_after_email_change(): void
+    {
+        update_user_meta(self::USER_ID, UserMetaData::LAST_SYNC, gmdate(DATE_ATOM));
+
+        $this->queue_lookup_found('victim-contact');
+
+        Sync::identify_user_on_profile_update(self::USER_ID, new WP_User(self::USER_ID, 'old@example.com'));
+
+        $this->assertSame('ERROR', get_user_meta(self::USER_ID, UserMetaData::LAST_SYNC, true));
+        $this->assertSame('', UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertSame(0, $this->request_count('POST'));
+
+        $this->queue_lookup_found('victim-contact');
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertSame('', UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertSame(0, $this->request_count('POST'));
+    }
+
+    public function test_previously_synced_user_email_change_to_new_address_binds_new_contact(): void
+    {
+        update_user_meta(self::USER_ID, UserMetaData::LAST_SYNC, gmdate(DATE_ATOM));
+
+        $this->queue_lookup_not_found();
+        $this->queue_write('new-contact');
+
+        Sync::identify_user_on_profile_update(self::USER_ID, new WP_User(self::USER_ID, 'old@example.com'));
+
+        $this->assertSame('new-contact', UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertSame(2, $this->request_count('POST'));
+    }
+
+    public function test_previously_synced_user_profile_update_without_email_change_adopts_contact(): void
+    {
+        update_user_meta(self::USER_ID, UserMetaData::LAST_SYNC, gmdate(DATE_ATOM));
+
+        $this->queue_lookup_found('legacy-contact');
+        $this->queue_write('legacy-contact');
+
+        Sync::identify_user_on_profile_update(self::USER_ID, new WP_User(self::USER_ID, self::EMAIL));
+
+        $this->assertSame('legacy-contact', UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertSame(2, $this->request_count('POST'));
+    }
+
+    public function test_sync_does_not_set_contact_cookie(): void
+    {
+        $this->queue_lookup_not_found();
+        $this->queue_write(self::CONTACT_ID);
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertSame(self::CONTACT_ID, UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertArrayNotHasKey('omnisendContactID', $_COOKIE);
+    }
+
+    public function test_sync_removes_contact_cookie_of_another_contact(): void
+    {
+        $_COOKIE['omnisendContactID'] = 'other-contact';
+        $this->queue_lookup_not_found();
+        $this->queue_write(self::CONTACT_ID);
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertArrayNotHasKey('omnisendContactID', $_COOKIE);
+    }
+
+    public function test_sync_keeps_contact_cookie_of_the_same_contact(): void
+    {
+        $_COOKIE['omnisendContactID'] = self::CONTACT_ID;
+        $this->queue_lookup_not_found();
+        $this->queue_write(self::CONTACT_ID);
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertSame(self::CONTACT_ID, $_COOKIE['omnisendContactID']);
+    }
+
+    public function test_sync_removes_contact_cookie_of_another_contact_when_user_is_current(): void
+    {
+        $GLOBALS['wp_test_current_user_id'] = self::USER_ID;
+        $_COOKIE['omnisendContactID'] = 'other-contact';
+        $this->queue_lookup_not_found();
+        $this->queue_write(self::CONTACT_ID);
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertArrayNotHasKey('omnisendContactID', $_COOKIE);
+    }
+
+    public function test_sync_keeps_admin_contact_cookie_when_admin_saves_another_user(): void
+    {
+        $GLOBALS['wp_test_current_user_id'] = 1;
+        $_COOKIE['omnisendContactID'] = 'admin-contact';
+        $this->queue_lookup_not_found();
+        $this->queue_write(self::CONTACT_ID);
+
+        Sync::identify_user_by_id(self::USER_ID);
+
+        $this->assertSame(self::CONTACT_ID, UserMetaData::get_contact_id(self::USER_ID));
+        $this->assertSame('admin-contact', $_COOKIE['omnisendContactID']);
     }
 
     public function test_invalid_email_is_skipped_permanently(): void

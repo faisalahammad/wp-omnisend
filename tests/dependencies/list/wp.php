@@ -18,6 +18,8 @@ function wp_test_reset_options(): void {
 		'cleared'        => array(),
 	);
 
+	$GLOBALS['wp_test_current_user_id'] = 0;
+
 	$GLOBALS['wp_test_woocommerce_plugin_active']    = false;
 	$GLOBALS['wp_test_woocommerce_plugin_connected'] = false;
 }
@@ -66,12 +68,6 @@ function delete_metadata( $meta_type, $object_id, $meta_key, $meta_value = '', $
 	return true;
 }
 
-function delete_user_meta( $user_id, $meta_key ) {
-	unset( $GLOBALS['wp_test_user_meta'][ $user_id ][ $meta_key ] );
-
-	return true;
-}
-
 if ( ! class_exists( 'WP_User' ) ) {
 	class WP_User {
 		public $ID;
@@ -86,6 +82,10 @@ if ( ! class_exists( 'WP_User' ) ) {
 
 function wp_test_add_user( WP_User $user ): void {
 	$GLOBALS['wp_test_users'][ $user->ID ] = $user;
+}
+
+function get_current_user_id() {
+	return $GLOBALS['wp_test_current_user_id'];
 }
 
 /**
@@ -182,6 +182,12 @@ function get_user_meta( $user_id, $key = '', $single = false ) {
 
 function update_user_meta( $user_id, $key, $value ) {
 	$GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] = $value;
+
+	return true;
+}
+
+function delete_user_meta( $user_id, $key ) {
+	unset( $GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] );
 
 	return true;
 }
